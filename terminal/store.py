@@ -34,7 +34,7 @@ MAX_LISTS, MAX_ITEMS = 20, 200
 
 
 class Store:
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, database_url: str | None = None) -> None:
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(path), check_same_thread=False)
@@ -47,6 +47,57 @@ class Store:
             except Exception:
                 pass
         self._lock = threading.Lock()
+        self._neon_url = (database_url or "").strip() or None
+        if self._neon_url:
+            # Fail closed: if Neon is configured but unreachable, do not silently save to an ephemeral local DB.
+            self._init_neon_strategy_store()
+
+    def _neon_connect(self):
+        """Open a short-lived TLS connection to Neon for durable strategy CRUD."""
+        import psycopg
+        from psycopg.rows import dict_row
+
+        url = self._neon_url or ""
+        if url.startswith("postgres://"):
+            url = "postgresql://" + url[len("postgres://"):]
+        return psycopg.connect(url, sslmode="require", connect_timeout=10, row_factory=dict_row)
+
+    def _init_neon_strategy_store(self) -> None:
+        with self._neon_connect() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS ge_saved_strategies (
+                    id BIGSERIAL PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    spec TEXT NOT NULL,
+                    created DOUBLE PRECISION NOT NULL,
+                    updated DOUBLE PRECISION NOT NULL
+                )
+            """)
+            # One-time safe import of strategies already present in this instance's SQLite database.
+            with self._lock:
+                old_rows = self._db.execute(
+                    "SELECT id, name, spec, created, updated FROM strategies ORDER BY id"
+                ).fetchall()
+            if old_rows:
+                conn.executemany(
+                    """INSERT INTO ge_saved_strategies (id, name, spec, created, updated)
+                       VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING""",
+                    [tuple(row) for row in old_rows],
+                )
+                conn.execute("""
+                    SELECT setval(
+                        pg_get_serial_sequence('ge_saved_strategies', 'id'),
+                        GREATEST(COALESCE((SELECT MAX(id) FROM ge_saved_strategies), 1), 1),
+                        true
+                    )
+                """)
+        log_msg = "Neon PostgreSQL strategy storage enabled"
+        import logging
+        logging.getLogger("store").info(log_msg)
+
+    @property
+    def strategy_storage(self) -> str:
+        return "neon" if self._neon_url else "sqlite"
 
     # ---- watchlists
     def watchlists(self) -> list[dict]:
@@ -173,31 +224,66 @@ class Store:
 
     # ---- strategies (rule builder)
     def list_strategies(self) -> list[dict]:
-        with self._lock:
-            rows = self._db.execute("SELECT id, name, spec, created, updated FROM strategies ORDER BY id").fetchall()
+        if self._neon_url:
+            with self._neon_connect() as conn:
+                rows = conn.execute(
+                    "SELECT id, name, spec, created, updated FROM ge_saved_strategies ORDER BY id"
+                ).fetchall()
+        else:
+            with self._lock:
+                rows = self._db.execute("SELECT id, name, spec, created, updated FROM strategies ORDER BY id").fetchall()
         return [{"id": r["id"], "name": r["name"], "spec": json.loads(r["spec"]), "created": r["created"], "updated": r["updated"]} for r in rows]
 
     def get_strategy(self, sid: int) -> dict | None:
-        with self._lock:
-            r = self._db.execute("SELECT id, name, spec, created, updated FROM strategies WHERE id=?", (sid,)).fetchone()
+        if self._neon_url:
+            with self._neon_connect() as conn:
+                r = conn.execute(
+                    "SELECT id, name, spec, created, updated FROM ge_saved_strategies WHERE id=%s", (sid,)
+                ).fetchone()
+        else:
+            with self._lock:
+                r = self._db.execute("SELECT id, name, spec, created, updated FROM strategies WHERE id=?", (sid,)).fetchone()
         return None if r is None else {"id": r["id"], "name": r["name"], "spec": json.loads(r["spec"]), "created": r["created"], "updated": r["updated"]}
 
     def save_strategy(self, sid: int | None, name: str, spec: dict) -> int:
         now = time.time()
+        encoded = json.dumps(spec)
+        if self._neon_url:
+            with self._neon_connect() as conn:
+                if sid is None:
+                    count = conn.execute("SELECT COUNT(*) AS n FROM ge_saved_strategies").fetchone()["n"]
+                    if count >= 50:
+                        raise ValueError("At most 50 saved strategies")
+                    row = conn.execute(
+                        "INSERT INTO ge_saved_strategies (name, spec, created, updated) VALUES (%s,%s,%s,%s) RETURNING id",
+                        (name, encoded, now, now),
+                    ).fetchone()
+                    return int(row["id"])
+                cur = conn.execute(
+                    "UPDATE ge_saved_strategies SET name=%s, spec=%s, updated=%s WHERE id=%s",
+                    (name, encoded, now, sid),
+                )
+                if cur.rowcount == 0:
+                    raise ValueError("No such strategy")
+                return sid
         with self._lock:
             if sid is None:
                 if self._db.execute("SELECT COUNT(*) FROM strategies").fetchone()[0] >= 50:
                     raise ValueError("At most 50 saved strategies")
-                cur = self._db.execute("INSERT INTO strategies (name, spec, created, updated) VALUES (?,?,?,?)", (name, json.dumps(spec), now, now))
+                cur = self._db.execute("INSERT INTO strategies (name, spec, created, updated) VALUES (?,?,?,?)", (name, encoded, now, now))
                 self._db.commit()
                 return int(cur.lastrowid)
-            cur = self._db.execute("UPDATE strategies SET name=?, spec=?, updated=? WHERE id=?", (name, json.dumps(spec), now, sid))
+            cur = self._db.execute("UPDATE strategies SET name=?, spec=?, updated=? WHERE id=?", (name, encoded, now, sid))
             self._db.commit()
             if cur.rowcount == 0:
                 raise ValueError("No such strategy")
             return sid
 
     def delete_strategy(self, sid: int) -> None:
+        if self._neon_url:
+            with self._neon_connect() as conn:
+                conn.execute("DELETE FROM ge_saved_strategies WHERE id=%s", (sid,))
+            return
         with self._lock:
             self._db.execute("DELETE FROM strategies WHERE id=?", (sid,))
             self._db.commit()
