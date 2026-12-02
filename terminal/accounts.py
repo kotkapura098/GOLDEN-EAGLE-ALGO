@@ -167,43 +167,112 @@ def clean_fields(f: dict[str, Any], *, partial: bool, current: dict[str, Any] | 
 
 # ------------------------------------------------------------------------------------------------------- the vault
 class AccountVault:
-    def __init__(self, path: str | Path, env=os.environ) -> None:
+    def __init__(self, path: str | Path, env=os.environ, database_url: str | None = None) -> None:
         self.path = Path(path)
         self.env = env
+        self.database_url = (database_url or env.get("DATABASE_URL") or os.environ.get("DATABASE_URL") or "").strip() or None
         self._lock = threading.RLock()
         self._key: bytes | None = None
         self._data: dict[str, Any] = {"accounts": [], "default": ""}
         self.readable = True
         self.problem = ""
+        self._remote_ready = False
+
+    def _connect_remote(self):
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:
+            raise RuntimeError("Neon account storage requires psycopg 3; install the project requirements.") from exc
+        url = self.database_url or ""
+        if url.startswith("postgres://"):
+            url = "postgresql://" + url[len("postgres://"):]
+        return psycopg.connect(url, sslmode="require", connect_timeout=10, row_factory=dict_row)
+
+    def _init_remote(self) -> None:
+        with self._connect_remote() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS ge_encrypted_accounts (
+                    vault_id SMALLINT PRIMARY KEY CHECK (vault_id = 1),
+                    payload JSONB NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+        self._remote_ready = True
+
+    def _remote_read(self) -> dict[str, Any] | None:
+        with self._connect_remote() as conn:
+            row = conn.execute("SELECT payload FROM ge_encrypted_accounts WHERE vault_id=1").fetchone()
+        return dict(row["payload"]) if row else None
+
+    def _remote_write(self, blob: dict[str, Any]) -> None:
+        # Only the Fernet-encrypted payload is sent to Neon; plaintext credentials never leave this process.
+        with self._connect_remote() as conn:
+            conn.execute("""
+                INSERT INTO ge_encrypted_accounts (vault_id, payload, updated_at)
+                VALUES (1, %s::jsonb, NOW())
+                ON CONFLICT (vault_id) DO UPDATE SET payload=EXCLUDED.payload, updated_at=NOW()
+            """, (json.dumps(blob),))
+
+    def _decrypt_blob(self, blob: dict[str, Any], password: str) -> None:
+        self._salt = base64.b64decode(blob["salt"])
+        self._key = self._derive(password, self._salt)
+        from cryptography.fernet import Fernet, InvalidToken
+        try:
+            raw = Fernet(self._key).decrypt(blob["token"].encode())
+        except InvalidToken:
+            raise VaultError("The saved accounts cannot be opened with the current DASHBOARD_PASSWORD. Restore the original password; nothing was deleted.") from None
+        self._data = json.loads(raw)
+        self._data.setdefault("accounts", [])
+        self._data.setdefault("default", "")
 
     # ---- opening
     def unlock(self, password: str) -> None:
-        """Derive the key from the dashboard password and read the file. Never raises: a problem is reported in .problem."""
+        """Unlock the encrypted vault. Neon is authoritative when DATABASE_URL is configured."""
         with self._lock:
             self._pw = password
             self.readable, self.problem = True, ""
-            if not self.path.exists():
-                self._salt = secrets.token_bytes(16)
-                self._key = self._derive(password, self._salt)
-                return
             try:
-                blob = json.loads(self.path.read_text())
-                self._salt = base64.b64decode(blob["salt"])
-                self._key = self._derive(password, self._salt)
-                from cryptography.fernet import Fernet, InvalidToken
-                try:
-                    raw = Fernet(self._key).decrypt(blob["token"].encode())
-                except InvalidToken:
-                    self.readable = False
-                    self.problem = ("The saved accounts cannot be opened with the current DASHBOARD_PASSWORD (it was probably changed). "
-                                    "Use the old password again, or add the accounts again. Nothing has been deleted.")
+                if self.database_url:
+                    self._init_remote()
+                    blob = self._remote_read()
+                    if blob is None and self.path.exists():
+                        # One-time migration: local vaults already use DASHBOARD_PASSWORD.
+                        legacy_blob = json.loads(self.path.read_text())
+                        self._decrypt_blob(legacy_blob, password)
+                        self._salt = secrets.token_bytes(16)
+                        self._key = self._derive(password, self._salt)
+                        self._remote_write(self._encrypted_blob())
+                        return
+                    if blob is None:
+                        self._salt = secrets.token_bytes(16)
+                        self._key = self._derive(password, self._salt)
+                        return
+                    try:
+                        self._decrypt_blob(blob, password)
+                    except VaultError:
+                        # Backward compatibility for a deployment that used the short-lived
+                        # ACCOUNT_VAULT_KEY setting. Re-encrypt under DASHBOARD_PASSWORD.
+                        legacy_password = str(self.env.get("ACCOUNT_VAULT_KEY") or os.environ.get("ACCOUNT_VAULT_KEY") or "")
+                        if not legacy_password or legacy_password == password:
+                            raise
+                        self._decrypt_blob(blob, legacy_password)
+                        self._salt = secrets.token_bytes(16)
+                        self._key = self._derive(password, self._salt)
+                        self._remote_write(self._encrypted_blob())
                     return
-                self._data = json.loads(raw)
-                self._data.setdefault("accounts", [])
-                self._data.setdefault("default", "")
-            except Exception as e:
+                if not self.path.exists():
+                    self._salt = secrets.token_bytes(16)
+                    self._key = self._derive(password, self._salt)
+                    return
+                self._decrypt_blob(json.loads(self.path.read_text()), password)
+            except VaultError as exc:
                 self.readable = False
-                self.problem = f"The saved accounts file could not be read ({type(e).__name__}). It was left untouched."
+                self.problem = str(exc)
+            except Exception as exc:
+                self.readable = False
+                target = "Neon account database" if self.database_url else "saved accounts file"
+                self.problem = f"The {target} could not be opened ({type(exc).__name__}). Check DATABASE_URL / database access; no local fallback was used."
 
     @staticmethod
     def _derive(password: str, salt: bytes) -> bytes:
@@ -216,14 +285,26 @@ class AccountVault:
         if not self.readable:
             raise VaultError(self.problem)
 
-    def _save(self) -> None:
+    def _encrypted_blob(self) -> dict[str, Any]:
         from cryptography.fernet import Fernet
-        token = Fernet(self._key).encrypt(json.dumps(self._data).encode()).decode()
+        return {"v": 1, "salt": base64.b64encode(self._salt).decode(),
+                "token": Fernet(self._key).encrypt(json.dumps(self._data).encode()).decode()}
+
+    def _save(self) -> None:
+        blob = self._encrypted_blob()
+        if self.database_url:
+            try:
+                self._remote_write(blob)
+            except Exception as exc:
+                self.readable = False
+                self.problem = f"Could not save encrypted accounts to Neon ({type(exc).__name__}). Check the database connection; no local fallback was used."
+                raise VaultError(self.problem) from None
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as fh:
-            json.dump({"v": 1, "salt": base64.b64encode(self._salt).decode(), "token": token}, fh)
+            json.dump(blob, fh)
         os.replace(tmp, self.path)
         try:
             os.chmod(self.path, 0o600)

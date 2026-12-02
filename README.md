@@ -41,6 +41,17 @@ Change it in `config.yaml` (`mode:`) or with `python run.py --mode paper`. A col
 
 To reach it from another computer, use an SSH tunnel: `ssh -L 8000:127.0.0.1:8000 you@your-server`, then browse to `http://127.0.0.1:8000`.
 
+### Online account storage on Render Free (Neon)
+
+For a Render Free deployment, configure a Neon PostgreSQL database and set these Render environment variables:
+
+- `DATABASE_URL`: the Neon PostgreSQL connection string.
+- `DASHBOARD_PASSWORD`: your normal terminal login password. Keep the existing value during the first migration so the legacy local `accounts.enc` file can be opened.
+
+Saved broker accounts are encrypted with Fernet using a key derived from your existing `DASHBOARD_PASSWORD` before the encrypted payload is written to Neon. No separate vault key is required. On first startup with Neon configured, an existing readable `data/accounts.enc` is migrated; the source file is left untouched. If an earlier deployment used `ACCOUNT_VAULT_KEY`, the app can decrypt that legacy vault once and re-encrypt it with `DASHBOARD_PASSWORD`. Once Neon is configured, account writes fail closed if Neon is unavailable and are not silently written to Render's temporary filesystem.
+
+After deploying, add an account, refresh the page, and restart the service to verify persistence. Never paste database URLs, broker credentials, or encryption keys into GitHub or chat.
+
 ### Rebuilding the screens (only if you change the front end)
 The built screens are included (`terminal/web/dist`). To change them: `cd frontend && npm install && npm run build`.
 

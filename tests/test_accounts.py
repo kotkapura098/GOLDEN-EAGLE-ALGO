@@ -401,3 +401,95 @@ def test_failed_logins_never_leak_secrets_and_repeated_ones_are_paused(paper, mo
     with pytest.raises(RuntimeError):                                            # the other account is not affected
         svc.connect("123456", b)
     assert len(svc.logins) == n + 1
+
+
+def test_neon_vault_persists_encrypted_accounts_between_instances(monkeypatch, tmp_path):
+    remote = {}
+    def init(self):
+        self._remote_ready = True
+    def read(self):
+        return remote.get("payload")
+    def write(self, payload):
+        remote["payload"] = json.loads(json.dumps(payload))
+    monkeypatch.setattr(AccountVault, "_init_remote", init)
+    monkeypatch.setattr(AccountVault, "_remote_read", read)
+    monkeypatch.setattr(AccountVault, "_remote_write", write)
+
+    env = {"DATABASE_URL": "postgresql://example.invalid/db"}
+    first = AccountVault(tmp_path / "accounts.enc", env)
+    first.unlock(PW)
+    aid = first.add({"broker": "angelone", "label": "Angel Main", "api_key": "angel_api_key_123456",
+                     "client_code": "A123456", "pin": "1234", "totp_secret": "", "static_ip": ""})
+    assert not (tmp_path / "accounts.enc").exists()
+    assert b"angel_api_key_123456" not in json.dumps(remote["payload"]).encode()
+
+    second = AccountVault(tmp_path / "accounts.enc", env)
+    second.unlock(PW)
+    assert second.get(aid)["label"] == "Angel Main"
+    assert second.creds(aid)["ANGEL_PIN"] == "1234"
+    second.set_default(aid)
+    third = AccountVault(tmp_path / "accounts.enc", env)
+    third.unlock(PW)
+    assert third.default_id() == aid
+
+
+
+def test_legacy_neon_vault_key_is_rotated_to_dashboard_password(monkeypatch, tmp_path):
+    remote = {}
+    def init(self):
+        self._remote_ready = True
+    def read(self):
+        return remote.get("payload")
+    def write(self, payload):
+        remote["payload"] = json.loads(json.dumps(payload))
+    monkeypatch.setattr(AccountVault, "_init_remote", init)
+    monkeypatch.setattr(AccountVault, "_remote_read", read)
+    monkeypatch.setattr(AccountVault, "_remote_write", write)
+
+    legacy = AccountVault(tmp_path / "legacy.enc", {})
+    legacy.unlock("old-dedicated-vault-key")
+    aid = legacy.add({"broker": "angelone", "label": "Legacy key account", "api_key": "angel_api_key_123456",
+                      "client_code": "A123456", "pin": "1234", "totp_secret": "", "static_ip": ""})
+    remote["payload"] = json.loads((tmp_path / "legacy.enc").read_text())
+
+    migration_env = {"DATABASE_URL": "postgresql://example.invalid/db", "ACCOUNT_VAULT_KEY": "old-dedicated-vault-key"}
+    migrated = AccountVault(tmp_path / "accounts.enc", migration_env)
+    migrated.unlock(PW)
+    assert migrated.get(aid)["label"] == "Legacy key account"
+
+    # The rotated record must now open using DASHBOARD_PASSWORD alone.
+    final = AccountVault(tmp_path / "accounts.enc", {"DATABASE_URL": "postgresql://example.invalid/db"})
+    final.unlock(PW)
+    assert final.get(aid)["label"] == "Legacy key account"
+
+
+def test_neon_vault_fails_closed_when_database_is_unavailable(monkeypatch, tmp_path):
+    def unavailable(self):
+        raise OSError("offline")
+    monkeypatch.setattr(AccountVault, "_init_remote", unavailable)
+    env = {"DATABASE_URL": "postgresql://example.invalid/db"}
+    v = AccountVault(tmp_path / "accounts.enc", env)
+    v.unlock(PW)
+    assert not v.readable
+    assert "no local fallback" in v.problem
+    with pytest.raises(VaultError):
+        v.add({"broker": "angelone", "label": "Angel Main", "api_key": "angel_api_key_123456",
+               "client_code": "A123456", "pin": "1234", "totp_secret": "", "static_ip": ""})
+    assert not (tmp_path / "accounts.enc").exists()
+
+
+def test_existing_encrypted_file_is_migrated_to_neon_once(monkeypatch, tmp_path):
+    source = vault(tmp_path)
+    aid = source.add({"broker": "angelone", "label": "Legacy Angel", "api_key": "angel_api_key_123456",
+                      "client_code": "A123456", "pin": "1234", "totp_secret": "", "static_ip": ""})
+    original = (tmp_path / "accounts.enc").read_bytes()
+    remote = {}
+    monkeypatch.setattr(AccountVault, "_init_remote", lambda self: None)
+    monkeypatch.setattr(AccountVault, "_remote_read", lambda self: remote.get("payload"))
+    monkeypatch.setattr(AccountVault, "_remote_write", lambda self, payload: remote.setdefault("payload", json.loads(json.dumps(payload))))
+    env = {"DATABASE_URL": "postgresql://example.invalid/db"}
+    migrated = AccountVault(tmp_path / "accounts.enc", env)
+    migrated.unlock(PW)
+    assert migrated.get(aid)["label"] == "Legacy Angel"
+    assert remote["payload"]["token"]
+    assert (tmp_path / "accounts.enc").read_bytes() == original
