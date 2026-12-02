@@ -73,24 +73,40 @@ class Store:
                     updated DOUBLE PRECISION NOT NULL
                 )
             """)
-            # One-time safe import of strategies already present in this instance's SQLite database.
-            with self._lock:
-                old_rows = self._db.execute(
-                    "SELECT id, name, spec, created, updated FROM strategies ORDER BY id"
-                ).fetchall()
-            if old_rows:
-                conn.executemany(
-                    """INSERT INTO ge_saved_strategies (id, name, spec, created, updated)
-                       VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING""",
-                    [tuple(row) for row in old_rows],
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS ge_app_migrations (
+                    name TEXT PRIMARY KEY,
+                    applied_at DOUBLE PRECISION NOT NULL
                 )
-                conn.execute("""
-                    SELECT setval(
-                        pg_get_serial_sequence('ge_saved_strategies', 'id'),
-                        GREATEST(COALESCE((SELECT MAX(id) FROM ge_saved_strategies), 1), 1),
-                        true
+            """)
+            # Import SQLite strategies once only. The Neon-side marker prevents deleted rows
+            # from being resurrected by a later Render restart/redeploy.
+            migrated = conn.execute(
+                "SELECT 1 FROM ge_app_migrations WHERE name=%s",
+                ("sqlite-strategies-to-neon-v1",),
+            ).fetchone()
+            if not migrated:
+                with self._lock:
+                    old_rows = self._db.execute(
+                        "SELECT id, name, spec, created, updated FROM strategies ORDER BY id"
+                    ).fetchall()
+                if old_rows:
+                    conn.executemany(
+                        """INSERT INTO ge_saved_strategies (id, name, spec, created, updated)
+                           VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING""",
+                        [tuple(row) for row in old_rows],
                     )
-                """)
+                    conn.execute("""
+                        SELECT setval(
+                            pg_get_serial_sequence('ge_saved_strategies', 'id'),
+                            GREATEST(COALESCE((SELECT MAX(id) FROM ge_saved_strategies), 1), 1),
+                            true
+                        )
+                    """)
+                conn.execute(
+                    "INSERT INTO ge_app_migrations (name, applied_at) VALUES (%s, %s) ON CONFLICT (name) DO NOTHING",
+                    ("sqlite-strategies-to-neon-v1", time.time()),
+                )
         log_msg = "Neon PostgreSQL strategy storage enabled"
         import logging
         logging.getLogger("store").info(log_msg)
