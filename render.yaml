@@ -18,6 +18,8 @@ services:
         value: "0.0.0.0"
       - key: PORT
         value: "10000"
+      - key: DATA_DIR
+        value: /app/data
       - key: NEO_ENVIRONMENT
         value: "prod"
       - key: NEO_CONSUMER_KEY
