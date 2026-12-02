@@ -350,3 +350,17 @@ tests/                       automated tests
 ```
 
 *Trading in F&O carries substantial risk of loss; SEBI's own study found most individual F&O traders lose money. This software is a tool, not advice, and comes with no guarantee.*
+
+
+## Neon database for saved strategies on Render
+
+Saved strategy definitions can be stored in Neon PostgreSQL instead of the local SQLite database. Create a Neon project and copy its pooled or direct PostgreSQL connection string. In Render, open the service's **Environment** settings and add:
+
+- Key: `DATABASE_URL`
+- Value: your Neon connection string (keep it secret; do not commit it)
+
+The app creates its `ge_saved_strategies` table automatically at startup and uses Neon for strategy create, list, edit, duplicate, and delete operations. On first connection it safely imports any existing SQLite saved strategies into Neon without overwriting rows already present there. Other terminal data continues to use the configured local data directory.
+
+If `DATABASE_URL` is configured but Neon cannot be reached, startup fails rather than silently saving strategies to temporary local storage. If it is absent, the app retains the existing SQLite behaviour. Saved strategy definitions persist; running strategy processes are intentionally not restarted automatically after a deploy or restart.
+
+After adding `DATABASE_URL` in Render, redeploy the service. Verify by saving a strategy, refreshing My strategies, then restarting/redeploying and confirming it is still listed.
