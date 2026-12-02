@@ -12,8 +12,6 @@ services:
         sync: false        # Prompts for secure password during Render deployment
       - key: DATABASE_URL
         sync: false        # Neon PostgreSQL connection string for durable account storage
-      - key: ACCOUNT_VAULT_KEY
-        sync: false        # Long random secret used to encrypt saved broker accounts
       - key: ALLOW_LIVE
         value: "yes"
       - key: ALLOW_REMOTE
