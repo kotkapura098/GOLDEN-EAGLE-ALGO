@@ -9,7 +9,7 @@ This guide walks you through deploying your terminal live 24/7 on [Render](https
 - **Service Type**: Web Service (Docker or Python)
 - **Recommended Region**: `Singapore` (nearest cloud region to Indian stock exchanges NSE/BSE/MCX for lowest latency)
 - **Recommended Plan**: **Starter** ($7/mo) — Required for true **24/7 uninterrupted trading** (Render's Free tier spins down / sleeps after 15 minutes of inactivity).
-- **Persistent Disk**: 1 GB mounted at `/app/data` to preserve trade journals and settings across restarts.
+- **Persistent Disk**: 1 GB mounted at `/app/data` to preserve saved strategies, trade journals, accounts and settings across restarts. SQLite uses `DATA_DIR` (default `/app/data` on Render).
 
 ---
 
@@ -28,6 +28,7 @@ This guide walks you through deploying your terminal live 24/7 on [Render](https
    - `NEO_MPIN`: Your 6-digit MPIN.
    - `ALLOW_LIVE`: `yes`
    - `ALLOW_REMOTE`: `yes`
+   - `DATA_DIR`: `/app/data` (persistent disk mount)
 6. Click **Apply**. Render will automatically build the multi-stage Docker image and launch the terminal.
 
 ---
@@ -50,6 +51,7 @@ If you prefer setting up the Web Service manually:
    | :--- | :--- | :--- |
    | `HOST` | `0.0.0.0` | Binds to all network interfaces |
    | `PORT` | `10000` | Port Render routes traffic to |
+   | `DATA_DIR` | `/app/data` | Persistent SQLite directory, including saved strategies |
    | `ALLOW_REMOTE` | `yes` | Allows accessing the dashboard from the internet |
    | `ALLOW_LIVE` | `yes` | Enables real trading mode |
    | `DASHBOARD_PASSWORD` | *(your strong password)* | Web login protection (min 8 chars) |
@@ -62,7 +64,7 @@ If you prefer setting up the Web Service manually:
    | `TELEGRAM_BOT_TOKEN` | *(optional)* | For order alerts |
    | `TELEGRAM_CHAT_ID` | *(optional)* | Your Telegram chat ID |
 
-6. Under **Disks**, add a persistent disk:
+6. Under **Disks**, add a persistent disk (required; without it, data may disappear when Render replaces the container):
    - **Name**: `terminal-data`
    - **Mount Path**: `/app/data`
    - **Size**: `1 GB`
