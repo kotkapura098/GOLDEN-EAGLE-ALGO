@@ -2,7 +2,7 @@ services:
   - type: web
     name: punjab-ai-terminal
     env: docker
-    plan: starter          # Starter ($7/mo) ensures 24/7 uptime without sleep (Free tier sleeps after 15m)
+    plan: free             # Neon provides durable storage; keep the web service on Render Free.
     region: singapore      # Lowest latency to Indian exchanges (NSE/BSE/MCX)
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
@@ -11,7 +11,9 @@ services:
       - key: DASHBOARD_PASSWORD
         sync: false        # Prompts for secure password during Render deployment
       - key: DATABASE_URL
-        sync: false        # Neon PostgreSQL connection string for saved strategy persistence        # Prompts for secure password during Render deployment
+        sync: false        # Neon PostgreSQL connection string for durable account storage
+      - key: ACCOUNT_VAULT_KEY
+        sync: false        # Long random secret used to encrypt saved broker accounts
       - key: ALLOW_LIVE
         value: "yes"
       - key: ALLOW_REMOTE
@@ -36,7 +38,3 @@ services:
         sync: false
       - key: TELEGRAM_CHAT_ID
         sync: false
-    disk:
-      name: terminal-data
-      mountPath: /app/data
-      sizeGB: 1
