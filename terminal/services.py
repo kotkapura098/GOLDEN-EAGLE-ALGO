@@ -71,7 +71,7 @@ class Services:
         self.started_as = self.mode
         self.hub = QuoteHub()
         self.catalog = LazyCatalog()
-        self.store = Store(Path(cfg.data_dir) / "terminal.db")
+        self.store = Store(Path(cfg.data_dir) / "terminal.db", database_url=env.get("DATABASE_URL") or os.environ.get("DATABASE_URL"))
         self.store.retag_sample_history()
         self.chain = ChainService(self.hub, self.store)
         self.charts = ChartService(self.hub, self.store, sample=self.mode == "sample")
