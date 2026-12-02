@@ -10,6 +10,8 @@ services:
     envVars:
       - key: DASHBOARD_PASSWORD
         sync: false        # Prompts for secure password during Render deployment
+      - key: DATABASE_URL
+        sync: false        # Neon PostgreSQL connection string for saved strategy persistence        # Prompts for secure password during Render deployment
       - key: ALLOW_LIVE
         value: "yes"
       - key: ALLOW_REMOTE
