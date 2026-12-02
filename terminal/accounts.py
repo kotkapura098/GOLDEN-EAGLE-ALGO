@@ -236,20 +236,30 @@ class AccountVault:
                 if self.database_url:
                     self._init_remote()
                     blob = self._remote_read()
-                    vault_password = str(self.env.get("ACCOUNT_VAULT_KEY") or os.environ.get("ACCOUNT_VAULT_KEY") or password)
                     if blob is None and self.path.exists():
-                        # One-time migration: decrypt the legacy file, then re-encrypt with the dedicated vault key.
+                        # One-time migration: local vaults already use DASHBOARD_PASSWORD.
                         legacy_blob = json.loads(self.path.read_text())
                         self._decrypt_blob(legacy_blob, password)
                         self._salt = secrets.token_bytes(16)
-                        self._key = self._derive(vault_password, self._salt)
+                        self._key = self._derive(password, self._salt)
                         self._remote_write(self._encrypted_blob())
                         return
                     if blob is None:
                         self._salt = secrets.token_bytes(16)
                         self._key = self._derive(password, self._salt)
                         return
-                    self._decrypt_blob(blob, vault_password)
+                    try:
+                        self._decrypt_blob(blob, password)
+                    except VaultError:
+                        # Backward compatibility for a deployment that used the short-lived
+                        # ACCOUNT_VAULT_KEY setting. Re-encrypt under DASHBOARD_PASSWORD.
+                        legacy_password = str(self.env.get("ACCOUNT_VAULT_KEY") or os.environ.get("ACCOUNT_VAULT_KEY") or "")
+                        if not legacy_password or legacy_password == password:
+                            raise
+                        self._decrypt_blob(blob, legacy_password)
+                        self._salt = secrets.token_bytes(16)
+                        self._key = self._derive(password, self._salt)
+                        self._remote_write(self._encrypted_blob())
                     return
                 if not self.path.exists():
                     self._salt = secrets.token_bytes(16)
