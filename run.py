@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 from terminal.brokers.paper import PaperOrders
 from terminal.brokers.replay import ReplayFeed, SyntheticInstruments, load_ticks_csv
 from terminal.clock import now_ist
-from terminal.config import load_config
+from terminal.config import load_config, resolve_data_dir
 from terminal.engine import Engine
 from terminal.sim import SCENARIOS, build_day
 
@@ -52,6 +52,8 @@ def main() -> int:
 
     load_dotenv()
     cfg = load_config(args.config)
+    # Store SQLite databases and saved strategies on Render's persistent disk.
+    cfg.data_dir = str(resolve_data_dir(cfg.data_dir))
     if args.mode:
         cfg.mode = args.mode
     if args.instrument:
