@@ -433,6 +433,36 @@ def test_neon_vault_persists_encrypted_accounts_between_instances(monkeypatch, t
     assert third.default_id() == aid
 
 
+
+def test_legacy_neon_vault_key_is_rotated_to_dashboard_password(monkeypatch, tmp_path):
+    remote = {}
+    def init(self):
+        self._remote_ready = True
+    def read(self):
+        return remote.get("payload")
+    def write(self, payload):
+        remote["payload"] = json.loads(json.dumps(payload))
+    monkeypatch.setattr(AccountVault, "_init_remote", init)
+    monkeypatch.setattr(AccountVault, "_remote_read", read)
+    monkeypatch.setattr(AccountVault, "_remote_write", write)
+
+    legacy = AccountVault(tmp_path / "legacy.enc", {})
+    legacy.unlock("old-dedicated-vault-key")
+    aid = legacy.add({"broker": "angelone", "label": "Legacy key account", "api_key": "angel_api_key_123456",
+                      "client_code": "A123456", "pin": "1234", "totp_secret": "", "static_ip": ""})
+    remote["payload"] = json.loads((tmp_path / "legacy.enc").read_text())
+
+    migration_env = {"DATABASE_URL": "postgresql://example.invalid/db", "ACCOUNT_VAULT_KEY": "old-dedicated-vault-key"}
+    migrated = AccountVault(tmp_path / "accounts.enc", migration_env)
+    migrated.unlock(PW)
+    assert migrated.get(aid)["label"] == "Legacy key account"
+
+    # The rotated record must now open using DASHBOARD_PASSWORD alone.
+    final = AccountVault(tmp_path / "accounts.enc", {"DATABASE_URL": "postgresql://example.invalid/db"})
+    final.unlock(PW)
+    assert final.get(aid)["label"] == "Legacy key account"
+
+
 def test_neon_vault_fails_closed_when_database_is_unavailable(monkeypatch, tmp_path):
     def unavailable(self):
         raise OSError("offline")
