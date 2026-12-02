@@ -236,17 +236,20 @@ class AccountVault:
                 if self.database_url:
                     self._init_remote()
                     blob = self._remote_read()
+                    vault_password = str(self.env.get("ACCOUNT_VAULT_KEY") or os.environ.get("ACCOUNT_VAULT_KEY") or password)
                     if blob is None and self.path.exists():
-                        # One-time migration: preserve the existing encrypted file byte-for-byte in Neon.
-                        blob = json.loads(self.path.read_text())
-                        self._decrypt_blob(blob, password)  # validate password before copying it
-                        self._remote_write(blob)
+                        # One-time migration: decrypt the legacy file, then re-encrypt with the dedicated vault key.
+                        legacy_blob = json.loads(self.path.read_text())
+                        self._decrypt_blob(legacy_blob, password)
+                        self._salt = secrets.token_bytes(16)
+                        self._key = self._derive(vault_password, self._salt)
+                        self._remote_write(self._encrypted_blob())
                         return
                     if blob is None:
                         self._salt = secrets.token_bytes(16)
                         self._key = self._derive(password, self._salt)
                         return
-                    self._decrypt_blob(blob, password)
+                    self._decrypt_blob(blob, vault_password)
                     return
                 if not self.path.exists():
                     self._salt = secrets.token_bytes(16)
@@ -272,10 +275,13 @@ class AccountVault:
         if not self.readable:
             raise VaultError(self.problem)
 
-    def _save(self) -> None:
+    def _encrypted_blob(self) -> dict[str, Any]:
         from cryptography.fernet import Fernet
-        blob = {"v": 1, "salt": base64.b64encode(self._salt).decode(),
+        return {"v": 1, "salt": base64.b64encode(self._salt).decode(),
                 "token": Fernet(self._key).encrypt(json.dumps(self._data).encode()).decode()}
+
+    def _save(self) -> None:
+        blob = self._encrypted_blob()
         if self.database_url:
             try:
                 self._remote_write(blob)
