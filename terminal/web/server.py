@@ -116,6 +116,10 @@ class DrawingsIn(BaseModel):
     drawings: list[dict] = Field(default_factory=list, max_length=60)
 
 
+class CsvImportIn(BaseModel):
+    csv: str = Field(max_length=5_000_000)
+
+
 class NameIn(BaseModel):
     name: str = Field(max_length=40)
 
@@ -935,6 +939,13 @@ def create_app(svc: Services, password: str) -> FastAPI:
             raise HTTPException(400, "Only for sample mode")
         svc.history.clear("sample")
         return {"ok": True}
+
+    @app.post("/api/backtest/import-csv", dependencies=[Depends(guard)])
+    def bt_import_csv(body: CsvImportIn):
+        try:
+            return {"ok": True, **svc.history.import_csv(svc.bt_src, body.csv)}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/backtest/run", dependencies=[Depends(guard)])
     def bt_run(body: BacktestIn):

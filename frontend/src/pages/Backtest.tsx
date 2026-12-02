@@ -214,6 +214,19 @@ export function Backtest() {
   const toggle = (day: string) => setSel((s) => { const n = new Set(s); n.has(day) ? n.delete(day) : n.add(day); return n; });
   const pick = (n: number) => setSel(new Set(usable.slice(0, n)));
 
+  async function importCsv(file: File | undefined) {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) return toast("CSV must be 5 MB or smaller.", "err");
+    setBusy(true);
+    try {
+      const csv = await file.text();
+      const result = await api<{ rows: number; days: number; from: string; to: string }>("/backtest/import-csv", { method: "POST", body: { csv } });
+      toast("Imported " + result.rows + " rows across " + result.days + " days (" + result.from + " to " + result.to + ").");
+      seeded.current = ""; reload();
+    } catch (e) { toast((e as Error).message, "err"); }
+    finally { setBusy(false); const el = document.getElementById("bt-csv") as HTMLInputElement | null; if (el) el.value = ""; }
+  }
+
   async function run() {
     if (!strat) return;
     const c = Number(cost);
@@ -274,6 +287,17 @@ export function Backtest() {
             : <span>The recorder is not running.</span>}
         </div>
       )}
+
+      <Card title="Import historical CSV" sub="Add historical candles to the back-test database">
+        <p className="hint">Upload timestamped 1-minute OHLCV data with contract details. Maximum 5 MB. One row per instrument per minute.</p>
+        <div className="field"><label htmlFor="bt-csv">Historical data CSV</label><input id="bt-csv" className="input" type="file" accept=".csv,text/csv" disabled={busy || running} onChange={(e) => importCsv(e.target.files?.[0])} /></div>
+        <details style={{ marginTop: 8 }}><summary>Required CSV format</summary>
+          <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>timestamp,symbol,underlying,kind,expiry,strike,lot,segment,open,high,low,close,volume
+2026-11-30T09:15:00+05:30,NIFTY30NOV26CE26000,NIFTY,CE,2026-11-30,26000,65,nse_fo,125,130,123,128,1200
+2026-11-30T09:15:00+05:30,NIFTY 50,NIFTY,INDEX,,,,nse_cm,26100,26120,26090,26110,5000</pre>
+          <p className="hint">Kinds: INDEX, CE, PE, FUT. Options/futures require expiry, strike and lot. Underlying must be NIFTY or BANKNIFTY. Timestamps without an offset are treated as IST.</p>
+        </details>
+      </Card>
 
       <div className="grid2">
         <Card title="1. What to test">

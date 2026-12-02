@@ -15,6 +15,8 @@ Sample mode records nothing. It can create INVENTED days (source "sample") so th
 from __future__ import annotations
 
 import logging
+import csv
+import io
 import math
 import random
 import sqlite3
@@ -77,6 +79,55 @@ class CandleDB:
                 "INSERT OR REPLACE INTO contracts (src, day, key, symbol, und, kind, expiry, strike, lot, spot_key) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 [(src, day, r["key"], r["symbol"], r["und"], r["kind"], r.get("expiry"), r.get("strike"), r["lot"], r.get("spot_key")) for r in rows])
             self._db.commit()
+
+    def import_csv(self, src: str, text: str) -> dict:
+        """Import timestamped one-minute OHLCV rows with contract metadata for deterministic replay."""
+        if len(text.encode("utf-8")) > 5_000_000:
+            raise ValueError("CSV is larger than 5 MB")
+        reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
+        required = {"timestamp", "symbol", "underlying", "kind", "open", "high", "low", "close"}
+        fields = {str(x or "").strip().lower() for x in (reader.fieldnames or [])}
+        missing = sorted(required - fields)
+        if missing:
+            raise ValueError("Missing CSV columns: " + ", ".join(missing))
+        underlyings = {u["name"]: u for u in INDEX_UNDERLYINGS}
+        grouped, seen, imported = {}, set(), 0
+        for line, raw in enumerate(reader, start=2):
+            row = {str(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
+            try:
+                und, kind = row["underlying"].upper(), row["kind"].upper()
+                if und not in underlyings: raise ValueError(f"Unsupported underlying {und}")
+                if kind not in {"INDEX", "CE", "PE", "FUT"}: raise ValueError("kind must be INDEX, CE, PE or FUT")
+                stamp = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))
+                if stamp.tzinfo is None: stamp = stamp.replace(tzinfo=IST)
+                stamp = stamp.astimezone(IST).replace(second=0, microsecond=0)
+                day, minute = stamp.date().isoformat(), int(stamp.timestamp() // 60)
+                symbol = row["symbol"]
+                segment = row.get("segment") or ("nse_cm" if kind == "INDEX" else "nse_fo")
+                key = f"{segment}|{symbol}"
+                o, h, lo, c = (float(row[x]) for x in ("open", "high", "low", "close"))
+                volume = int(float(row.get("volume") or 0))
+                if not all(math.isfinite(x) and x > 0 for x in (o,h,lo,c)) or h < max(o,c,lo) or lo > min(o,c,h) or volume < 0: raise ValueError("invalid OHLCV values")
+                if stamp.hour*60+stamp.minute < OPEN_MIN or stamp.hour*60+stamp.minute >= CLOSE_MIN: raise ValueError("timestamp outside NSE market hours")
+                expiry = row.get("expiry") or None
+                strike = float(row["strike"]) if row.get("strike") else None
+                lot = int(row.get("lot") or (1 if kind == "INDEX" else 0))
+                if kind != "INDEX" and (not expiry or strike is None or lot < 1): raise ValueError("option/future rows require expiry, strike and lot")
+                spot_key = underlyings[und]["spot_key"]
+                if kind == "INDEX": key, symbol, lot = spot_key, spot_key.split("|",1)[-1], 1
+                ident = (key, minute)
+                if ident in seen: raise ValueError("duplicate symbol/timestamp row")
+                seen.add(ident)
+                g = grouped.setdefault(day, {"candles": [], "contracts": {}})
+                g["candles"].append((key,minute,o,h,lo,c,volume))
+                g["contracts"][key] = {"key":key,"symbol":symbol,"und":und,"kind":kind,"expiry":expiry,"strike":strike,"lot":lot,"spot_key":spot_key}
+                imported += 1
+            except Exception as exc: raise ValueError(f"CSV row {line}: {exc}") from exc
+        if not imported: raise ValueError("CSV contains no data rows")
+        for day, group in grouped.items():
+            self.add_candles(src, group["candles"])
+            self.add_contracts(src, day, list(group["contracts"].values()))
+        return {"rows": imported, "days": len(grouped), "from": min(grouped), "to": max(grouped)}
 
     def clear(self, src: str) -> None:
         with self._lock:
