@@ -77,7 +77,7 @@ class Services:
         self.charts = ChartService(self.hub, self.store, sample=self.mode == "sample")
         self.netip = NetIp(self.store)
         self.session = None                    # KotakSession (paper / live)
-        self.vault = AccountVault(Path(cfg.data_dir) / "accounts.enc", env)
+        self.vault = AccountVault(Path(cfg.data_dir) / "accounts.enc", env, database_url=env.get("DATABASE_URL") or os.environ.get("DATABASE_URL"))
         self.accounts: dict[str, dict] = {}    # all connected accounts: aid -> {id, label, ucc}
         self.sessions: dict[str, Any] = {}     # aid -> KotakSession
         self.gateways: dict[str, Any] = {}     # aid -> KotakGateway / SimBroker
