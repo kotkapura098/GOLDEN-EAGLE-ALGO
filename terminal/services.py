@@ -107,6 +107,7 @@ class Services:
         self.rules = RuleEngine(self.store, HubMarket(self.hub, self.chain, self.catalog), self.trading, cfg.data_dir, notify=self.alerts.notify)
         self.rules.attach(self.hub)
         self._seed_default_strategies()
+        log.info("strategy database: %s (saved strategies: %d)", Path(cfg.data_dir) / "terminal.db", len(self.store.list_strategies()))
         self.journal = Journal(self.store, self.trading, self.mode)
         self.history = CandleDB(Path(cfg.data_dir) / "candles.db")
         self.backtest = BacktestManager(cfg, self.history)

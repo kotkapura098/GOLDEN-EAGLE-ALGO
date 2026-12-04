@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -146,3 +147,14 @@ def validate(cfg: Config) -> None:
         raise ValueError("sl_candle must not be before range_start")
     if not (parse_hm(s.entry_cutoff) <= parse_hm(s.exit_time)):
         raise ValueError("entry_cutoff must not be after exit_time")
+
+
+def resolve_data_dir(configured: str = "data", environ: dict | None = None) -> Path:
+    """Resolve the durable application data directory (Render disk by default)."""
+    env = os.environ if environ is None else environ
+    raw = env.get("DATA_DIR") or ("/app/data" if env.get("RENDER") else configured)
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    path.mkdir(parents=True, exist_ok=True)
+    return path.resolve()
