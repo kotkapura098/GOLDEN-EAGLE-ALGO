@@ -8,6 +8,8 @@ services:
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
+      - key: TRADING_MODE
+        value: paper          # Render always starts in PAPER mode; orders are simulated.
       - key: DASHBOARD_PASSWORD
         sync: false        # Prompts for secure password during Render deployment
       - key: DATABASE_URL

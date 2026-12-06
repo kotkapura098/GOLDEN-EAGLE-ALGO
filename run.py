@@ -52,8 +52,16 @@ def main() -> int:
 
     load_dotenv()
     cfg = load_config(args.config)
+    # Render can select its deployment mode without changing the local sample default.
+    # An explicit CLI --mode always takes precedence over the environment setting.
+    env_mode = os.environ.get("TRADING_MODE", "").strip().lower()
     if args.mode:
         cfg.mode = args.mode
+    elif env_mode:
+        if env_mode not in {"sample", "paper", "live", "replay"}:
+            print("TRADING_MODE must be sample, paper, live or replay.")
+            return 2
+        cfg.mode = env_mode
     if args.instrument:
         cfg.instrument = args.instrument
     if args.host:
