@@ -241,7 +241,7 @@ export function ChartPage() {
         <>
           <p className="hint chart-note">
             {mine?.invented ? "Sample mode: the earlier candles are INVENTED so there is something to look at; new candles follow the sample prices. " : ""}
-            {!mine?.invented && since ? `Recording since ${since} (${mine?.minutes_recorded} one-minute candles). ` : ""}
+            {!mine?.invented && since ? `${mine?.historical ? "Historical candles start" : "Recording since"} ${since} (${mine?.minutes_recorded} one-minute candles). ` : ""}
             {!mine?.invented && mine?.historical ? "Angel One historical candles loaded; live prices continue updating the latest candles. " : ""}
             {!mine?.invented && !mine?.historical ? "Historical data is not available from the connected broker; candles are recorded from the time you open the chart. " : ""}
           </p>
