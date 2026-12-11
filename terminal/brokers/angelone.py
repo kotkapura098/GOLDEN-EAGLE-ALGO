@@ -172,6 +172,15 @@ class NativeSmartConnect:
         except Exception as e:
             return {"status": False, "message": str(e), "data": {"fetched": [], "unfetched": []}}
 
+    def getCandleData(self, historicParam: dict) -> dict:
+        """Fetch historical candles through the SmartAPI-compatible native REST client."""
+        url = f"{self.root}/rest/secure/angelbroking/historical/v1/getCandleData"
+        try:
+            res = requests.post(url, json=historicParam, headers=self.requestHeaders(), timeout=15)
+            return res.json()
+        except Exception as e:
+            return {"status": False, "message": str(e), "data": []}
+
     def ltpData(self, exchange: str, tradingsymbol: str, symboltoken: str) -> dict:
         url = f"{self.root}/rest/secure/angelbroking/order/v1/getLtpData"
         payload = {"exchange": exchange, "tradingsymbol": tradingsymbol, "symboltoken": str(symboltoken)}
