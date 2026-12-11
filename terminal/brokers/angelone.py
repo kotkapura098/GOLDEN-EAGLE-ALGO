@@ -862,6 +862,9 @@ class AngelOneFeed:
         self._on_tick: Callable[[Tick], None] | None = None
         self.connected = False
         self._ws = None
+        self._last_quote_at = 0.0
+        self._last_poll_success_at = 0.0
+        self._ws_connected = False
 
     def start(self, on_tick: Callable[[Tick], None] | None = None) -> None:
         self._on_tick = on_tick
@@ -961,16 +964,27 @@ class AngelOneFeed:
                                 try:
                                     self._on_tick(Tick(tk, ltp, high=high_p, low=low_p, close=close_p))
                                 except Exception:
-                                    pass
-                    self.connected = True
+                                    log.exception("Angel One tick callback failed")
+                            self._last_quote_at = time.monotonic()
+                    if fetched:
+                        self._last_poll_success_at = time.monotonic()
+                        self.connected = True
+                    elif res.get("status") is not True:
+                        log.warning("Angel One market quote poll rejected: %s", res.get("message") or res.get("errorcode") or "unknown response")
             except Exception as e:
-                log.debug("Angel One market quote poll error: %s", e)
+                log.warning("Angel One market quote poll error: %s", e)
 
             time.sleep(0.15)
 
     def _poll_loop(self) -> None:
         while not self._stop.is_set():
             self._poll_once()
+            now = time.monotonic()
+            freshest = max(self._last_quote_at, self._last_poll_success_at)
+            if freshest and now - freshest > 20:
+                if self.connected:
+                    log.warning("Angel One market feed is stale: no successful quote update for %.1f seconds", now - freshest)
+                self.connected = False
             if self._stop.wait(1.0):
                 break
 
@@ -1039,11 +1053,12 @@ class AngelOneFeed:
                         )
                         if self.on_quote:
                             self.on_quote(q)
+                    self._last_quote_at = time.monotonic()
                     self.connected = True
 
                 def on_open(wsapp):
-                    log.info("Angel One SmartWebSocketV2 connected")
-                    self.connected = True
+                    self._ws_connected = True
+                    log.info("Angel One SmartWebSocketV2 connected; preparing subscriptions")
                     # Subscribe tokens
                     with self._lock:
                         keys = set(self._keys)
@@ -1064,14 +1079,29 @@ class AngelOneFeed:
                     if token_list:
                         try:
                             ws.subscribe("quote_sub", 2, token_list)
-                        except Exception:
-                            pass
+                            log.info("Angel One WebSocket subscribed to %d token groups", len(token_list))
+                        except Exception as e:
+                            log.warning("Angel One WebSocket subscription failed: %s", e)
+
+                def on_error(wsapp, error, *args):
+                    self._ws_connected = False
+                    self.connected = False
+                    log.warning("Angel One SmartWebSocketV2 error: %s", error)
+
+                def on_close(wsapp, *args):
+                    self._ws_connected = False
+                    self.connected = False
+                    log.warning("Angel One SmartWebSocketV2 closed; reconnect will be attempted")
 
                 ws.on_data = on_data
                 ws.on_open = on_open
+                ws.on_error = on_error
+                ws.on_close = on_close
                 ws.connect()
             except Exception as e:
-                log.debug("SmartWebSocketV2 connection loop error: %s", e)
+                self._ws_connected = False
+                self.connected = False
+                log.warning("SmartWebSocketV2 connection loop error: %s", e)
 
             if self._stop.wait(5.0):
                 break
