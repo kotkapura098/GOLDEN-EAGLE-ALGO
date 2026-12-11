@@ -216,3 +216,33 @@ def test_api_drawings_roundtrip_and_validation(api):
     assert c.put("/api/chart/drawings", params={"key": key}, json={"drawings": [{"type": "h", "price": 1}] * 61}).status_code == 422
     nocsrf = TestClient(create_app(svc, "correct-horse-battery"))
     assert nocsrf.put("/api/chart/drawings", params={"key": key}, json=body).status_code in (401, 403)
+
+
+def test_angel_one_history_imports_real_ist_candles_and_ignores_bad_rows():
+    hub, store, s = svc_for()
+    payload = [
+        ["2026-10-30T09:15:00+05:30", 100, 103, 99, 102, 1200],
+        ["2026-10-30T09:16:00+05:30", 102, 104, 101, 103, 900],
+        ["not-a-time", 1, 2, 1, 2, 3],
+        ["2026-10-30T09:17:00+05:30", 100, 90, 95, 96, 3],
+    ]
+    assert s.import_history(NSE, payload) == 2
+    rows = store.candles(NSE)
+    assert len(rows) == 2
+    assert rows[0][1:6] == (100.0, 103.0, 99.0, 102.0, 1200)
+    assert s.has_history(NSE) is True
+
+
+def test_history_fetch_cooldown_prevents_repeated_api_calls():
+    hub, store, s = svc_for()
+    assert s.history_due(NSE) is True
+    assert s.history_due(NSE) is False
+    assert s.history_due("nse_cm|2886") is True
+
+
+def test_sample_and_real_history_storage_are_isolated():
+    hub, store, s = svc_for(sample=True)
+    payload = [["2026-10-30T09:15:00+05:30", 100, 103, 99, 102, 1200]]
+    assert s.import_history(NSE, payload) == 1
+    assert store.candles("sample:" + NSE)
+    assert store.candles(NSE) == []
