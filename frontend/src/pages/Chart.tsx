@@ -20,6 +20,7 @@ interface ChartReply {
   since: number | null;
   minutes_recorded: number;
   invented: boolean;
+  historical?: boolean;
   candles: [number, number, number, number, number, number][];
   inst: { label: string; lot: number; tick: number; segment: string };
 }
@@ -201,7 +202,7 @@ export function ChartPage() {
       <div className="page-head">
         <div>
           <h1>Chart</h1>
-          <p>Candles built from live prices while this terminal runs.</p>
+          <p>Historical candles load from Angel One when connected; live prices keep updating the chart.</p>
         </div>
       </div>
 
@@ -241,8 +242,8 @@ export function ChartPage() {
           <p className="hint chart-note">
             {mine?.invented ? "Sample mode: the earlier candles are INVENTED so there is something to look at; new candles follow the sample prices. " : ""}
             {!mine?.invented && since ? `Recording since ${since} (${mine?.minutes_recorded} one-minute candles). ` : ""}
-            {!mine?.invented && !since && mine ? "Nothing recorded yet: candles appear as prices arrive. " : ""}
-            {!mine?.invented ? "Kotak gives no price history, so a chart can only show what the terminal itself watched; the last 30 instruments you open are recorded while it runs." : ""}
+            {!mine?.invented && mine?.historical ? "Angel One historical candles loaded; live prices continue updating the latest candles. " : ""}
+            {!mine?.invented && !mine?.historical ? "Historical data is not available from the connected broker; candles are recorded from the time you open the chart. " : ""}
           </p>
           {drawings.length > 0 && (
             <div className="chips" aria-label="Your drawings">
