@@ -12,6 +12,7 @@ Times sent to the browser are epoch seconds shifted by +05:30, so the chart axis
 from __future__ import annotations
 
 import logging
+import math
 import random
 import threading
 import time
@@ -173,6 +174,49 @@ class ChartService:
             self.store.put_candles([(self._sk(r[0]),) + tuple(r[1:]) for r in rows])
 
     # ------------------------------------------------------------------ reading
+    def history_due(self, key: str, cooldown: int = 3600) -> bool:
+        """Rate-limit historical API retries per instrument; the attempt marker survives restarts."""
+        marker = f"chart.history.attempt.{self._sk(key)}"
+        now = time.time()
+        try:
+            last = float(self.store.get(marker, 0) or 0)
+        except (TypeError, ValueError):
+            last = 0
+        if now - last < cooldown:
+            return False
+        self.store.set(marker, now)
+        return True
+
+    def import_history(self, key: str, candles) -> int:
+        """Import Angel One [timestamp, open, high, low, close, volume] rows as 1-minute candles."""
+        rows = []
+        if not isinstance(candles, list):
+            return 0
+        for item in candles:
+            if not isinstance(item, (list, tuple)) or len(item) < 6:
+                continue
+            try:
+                stamp = datetime.fromisoformat(str(item[0]))
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=IST)
+                minute = int(stamp.timestamp() // 60)
+                o, h, low, close = (float(item[i]) for i in range(1, 5))
+                volume = max(0, int(float(item[5] or 0)))
+                if not all(math.isfinite(v) and v > 0 for v in (o, h, low, close)):
+                    continue
+                if h < max(o, close, low) or low > min(o, close, h):
+                    continue
+                rows.append((self._sk(key), minute, o, h, low, close, volume))
+            except (TypeError, ValueError, OverflowError):
+                continue
+        if rows:
+            self.store.put_candles(rows)
+            self.store.set(f"chart.history.loaded.{self._sk(key)}", True)
+        return len(rows)
+
+    def has_history(self, key: str) -> bool:
+        return bool(self.store.get(f"chart.history.loaded.{self._sk(key)}", False))
+
     def minutes(self, key: str, since_min: int = 0) -> list[tuple]:
         self.flush()
         return self.store.candles(self._sk(key), since_min)

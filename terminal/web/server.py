@@ -17,6 +17,7 @@ import re
 import secrets
 import threading
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
@@ -26,6 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from ..clock import IST
 from ..market.chain import ChainUnavailable
 from ..market.charts import TIMEFRAMES
 from ..rules.strategies import describe, parse, templates
@@ -454,9 +456,39 @@ def create_app(svc: Services, password: str) -> FastAPI:
         if tf not in TIMEFRAMES:
             raise HTTPException(422, "Timeframe must be one of " + ", ".join(TIMEFRAMES))
         svc.charts.watch(key)
+        # Historical candles are an additive chart data source. The existing quote
+        # listener continues recording live ticks and remains the source of live updates.
+        if svc.mode != "sample":
+            sess = svc.get_valid_angel_session()
+            exchange = {"nse_cm": "NSE", "nse_fo": "NFO", "bse_cm": "BSE",
+                        "bse_fo": "BFO", "mcx_fo": "MCX"}.get(inst.segment)
+            if sess and exchange and svc.charts.history_due(key):
+                try:
+                    client = getattr(sess, "client", None)
+                    fetch = getattr(client, "getCandleData", None)
+                    if callable(fetch):
+                        end = datetime.now(IST)
+                        start = end - timedelta(days=29)
+                        reply = fetch({
+                            "exchange": exchange,
+                            "symboltoken": str(inst.token),
+                            "interval": "ONE_MINUTE",
+                            "fromdate": start.strftime("%Y-%m-%d %H:%M"),
+                            "todate": end.strftime("%Y-%m-%d %H:%M"),
+                        })
+                        if isinstance(reply, dict) and reply.get("status") is True:
+                            imported = svc.charts.import_history(key, reply.get("data") or [])
+                            if not imported:
+                                log.warning("Angel One returned no usable historical candles for %s", key)
+                        else:
+                            message = reply.get("message", "invalid response") if isinstance(reply, dict) else "invalid response"
+                            log.warning("Angel One historical candles unavailable for %s: %s", key, str(message)[:160])
+                except Exception as e:
+                    log.warning("Angel One historical candle request failed for %s: %s", key, str(e)[:160])
         data = svc.charts.candles(key, tf, limit)
         q = svc.hub.get(key)
         return {"ok": True, "key": key, "inst": inst.to_dict(), "invented": svc.mode == "sample",
+                "historical": svc.charts.has_history(key),
                 "last": None if q is None else {"ltp": q.ltp, "prev_close": q.prev_close}, **data}
 
     @app.get("/api/chart/recent", dependencies=[Depends(auth)])
