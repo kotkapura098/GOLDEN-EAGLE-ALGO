@@ -128,20 +128,13 @@ export const IconAlert = () => (
 
 export function Logo({ size = 34 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
-      <rect width="64" height="64" rx="14" fill="var(--bg)" stroke="var(--line-2)" strokeWidth="1.5" />
-      <line x1="12" y1="20" x2="12" y2="46" stroke="var(--accent)" strokeWidth="2.4" strokeLinecap="round" />
-      <rect x="8.5" y="28" width="7" height="12" rx="1.8" fill="var(--accent)" />
-      <line x1="22" y1="16" x2="22" y2="44" stroke="var(--down)" strokeWidth="2.4" strokeLinecap="round" />
-      <rect x="18.5" y="26" width="7" height="12" rx="1.8" fill="var(--down)" />
-      <line x1="32" y1="24" x2="32" y2="50" stroke="var(--down)" strokeWidth="2.4" strokeLinecap="round" />
-      <rect x="28.5" y="34" width="7" height="12" rx="1.8" fill="var(--down)" />
-      <line x1="42" y1="12" x2="42" y2="38" stroke="var(--accent)" strokeWidth="2.4" strokeLinecap="round" />
-      <rect x="38.5" y="18" width="7" height="14" rx="1.8" fill="var(--accent)" />
-      <line x1="52" y1="8" x2="52" y2="32" stroke="var(--accent)" strokeWidth="2.4" strokeLinecap="round" />
-      <rect x="48.5" y="10" width="7" height="14" rx="1.8" fill="var(--accent)" />
-      <path d="M7 56q5.1-5 10.2 0t10.2 0t10.2 0t10.2 0t10.2 0" fill="none" stroke="var(--up)" strokeWidth="2.8" strokeLinecap="round" />
-    </svg>
+    <img
+      src="https://raw.githubusercontent.com/kotkapura098/GOLDEN-EAGLE-ALGO/main/frontend/public/golden-eagle-logo.webp"
+      alt="Golden Eagle Algo"
+      width={size}
+      height={size}
+      style={{ objectFit: "contain", display: "block", flex: "none" }}
+    />
   );
 }
 export const IconBacktest = () => (
