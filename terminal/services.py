@@ -3,8 +3,8 @@ Services: builds and owns everything one terminal instance needs - hub, catalog,
 trading service and the algo controller - according to the mode (sample / paper / live).
 
   sample  no login. Invented prices, simulated orders. For trying the UI.
-  paper   Kotak login. REAL prices, simulated orders.
-  live    Kotak login. REAL prices, REAL orders.
+  paper   selected broker login. REAL prices, simulated orders.
+  live    selected broker login. REAL prices, REAL orders.
 """
 from __future__ import annotations
 
@@ -354,7 +354,7 @@ class Services:
             n, last = self._fails.get(aid, (0, 0.0))
             if n >= 3 and time.time() - last < 90:
                 raise RuntimeError(f"Three login attempts in a row failed for '{acct['label']}'. Wait a minute and check the details first: "
-                                   f"Kotak can lock the MPIN after repeated wrong attempts.")
+                                   f"Your broker may lock the login after repeated wrong attempts.")
             creds = self.vault.creds(aid)
             broker = acct.get("broker", "kotak")
 
@@ -422,7 +422,7 @@ class Services:
                 self._fails[aid] = (n + 1, time.time())
                 msg = scrub(str(e), creds)
                 if n + 1 >= 2 and "TOTP" not in msg[:12]:
-                    msg += " (Kotak can lock the MPIN after repeated wrong attempts: check the details before trying again.)"
+                    msg += " (The broker may lock the login after repeated wrong attempts: check the details before trying again.)"
                 raise RuntimeError(msg) from None
             self._fails.pop(aid, None)
             seen = sess.my_ip
@@ -482,7 +482,7 @@ class Services:
             busy = "Stop your running strategies and the Algo first."
             why = {"paper": busy, "live": busy}
         elif self.mode == "live" and self.connected and self._open_exposure():
-            why["paper"] = "You still have open real positions or orders at Kotak. Close them first, otherwise they would be hidden from this screen."
+            why["paper"] = "You still have open real positions or orders at your broker. Close them first, otherwise they would be hidden from this screen."
         allow_live = (self.env.get("ALLOW_LIVE") or os.environ.get("ALLOW_LIVE") or "yes").strip().lower()
         if allow_live not in ("yes", "true", "1"):
             why.setdefault("live", "Real trading is locked. Add ALLOW_LIVE=yes to your .env file and restart once to unlock it.")
@@ -528,7 +528,7 @@ class Services:
         self.alerts.mode = mode
         self.journal.mode = mode
         self._start_ip_monitor()
-        log.warning("left the sample world: now in %s mode, waiting for the Kotak login", mode)
+        log.warning("left the sample world: now in %s mode, waiting for the broker login", mode)
         self.alerts.notify("info", f"Trading mode is now {'REAL: orders go to your Kotak account' if mode == 'live' else 'PAPER: simulated orders'} (waiting for the Kotak login).")
 
     def _open_exposure(self) -> bool:
@@ -587,7 +587,7 @@ class Services:
             return self.mode_info()
 
     def disconnect(self, account_id: str | None = None) -> None:
-        """Log out of Kotak so account(s) can be disconnected. Refused while anything is trading."""
+        """Log out of the broker account(s) so they can be disconnected. Refused while anything is trading."""
         if self.mode == "sample":
             raise RuntimeError("Sample mode has no broker account.")
         with self._connect_lock:
@@ -613,7 +613,7 @@ class Services:
                         sess.logout()
                     except Exception:
                         log.exception("logout %s", lbl)
-                log.info("disconnected from Kotak ('%s')", lbl)
+                log.info("disconnected from broker ('%s')", lbl)
 
             if not self.accounts:
                 try:
