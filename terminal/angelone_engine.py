@@ -5,11 +5,10 @@ uses the smaller Orders/OrderRequest protocol, so keep this adapter separate.
 """
 from __future__ import annotations
 
-from datetime import date
+import time
 
 from .brokers.base import Subscription
-from .brokers.angelone import ANGEL_INDEX_CARDS, AngelOneCatalog, map_angel_order_status
-from .clock import now_ist
+from .brokers.angelone import ANGEL_INDEX_CARDS, map_angel_order_status
 from .market.catalog import Catalog
 from .models import Contract, OrderError, OrderRequest, OrderStatus, OrderUnknown
 from .config import Config
@@ -36,6 +35,15 @@ class AngelOneInstruments:
     def candidates(self, instrument: str, ref_price: float, window: int,
                    expiry_offset: int = 0) -> dict[float, tuple[Contract, Contract]]:
         icfg = self.cfg.instruments[instrument]
+        # The scrip master is downloaded in the background at login. Wait for it
+        # before declaring that contracts or expiries are missing.
+        deadline = time.monotonic() + 60.0
+        while not getattr(self.catalog, "_mcx_loaded", True):
+            if getattr(self.catalog, "status", "") == "error":
+                raise RuntimeError("Angel One scrip master failed to load; reconnect and retry.")
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Angel One scrip master is still loading; retry the Algo after it finishes.")
+            time.sleep(0.25)
         expiries = self.catalog.expiries_for(icfg.underlying)
         if expiry_offset < 0 or expiry_offset >= len(expiries):
             raise RuntimeError(f"Angel One expiry #{expiry_offset} is unavailable for {icfg.underlying}")
