@@ -255,3 +255,24 @@ def test_api_get_and_post_need_login_and_the_csrf_header(paper, monkeypatch):
     assert c.post("/api/mode", json={"mode": "paper"}).json()["mode"] == "paper"
     assert c.post("/api/mode", json={"mode": "sample"}).status_code == 400
     assert c.post("/api/mode", json={"mode": "x" * 40}).status_code == 422
+
+
+def test_builtin_algo_engine_uses_angelone_adapters_for_angelone_account(paper):
+    from types import SimpleNamespace
+    from terminal.angelone_engine import AngelOneOrders
+    from terminal.brokers.paper import PaperOrders
+
+    svc, aid = paper
+    svc.accounts[aid] = {"id": aid, "label": "Angel One", "broker": "angelone", "ucc": "A•••23"}
+    svc.active_account_id = aid
+    svc._angelone_ins = object()
+
+    paper_engine = svc._build_engine()
+    assert paper_engine.instruments is svc._angelone_ins
+    assert isinstance(paper_engine.orders, PaperOrders)
+
+    svc.mode = svc.cfg.mode = "live"
+    svc.sessions[aid] = SimpleNamespace(client=object(), logged_in=True)
+    live_engine = svc._build_engine()
+    assert live_engine.instruments is svc._angelone_ins
+    assert isinstance(live_engine.orders, AngelOneOrders)
