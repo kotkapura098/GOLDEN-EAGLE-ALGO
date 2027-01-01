@@ -580,7 +580,7 @@ class Services:
             self.alerts.mode = mode
             self.journal.mode = mode
             if self.connected:
-                self.gateway = gateway
+                self.gateways[self.account["id"]] = gateway
                 self.journal.ns = self.vault.journal_namespace(self.account["id"], mode)
             log.warning("trading mode switched %s -> %s", old, mode)
             self.alerts.notify("info", f"Trading mode is now {'REAL: orders go to your Kotak account' if mode == 'live' else 'PAPER: simulated orders'}.")
