@@ -89,6 +89,7 @@ class Services:
         self._connected = False
         self._connect_lock = threading.Lock()
         self._kotak_ins = None
+        self._angelone_ins = None
         self.alerts = Alerts(env.get("TELEGRAM_BOT_TOKEN", ""), env.get("TELEGRAM_CHAT_ID", ""), self.mode, cfg.alerts)
         m = cfg.manual
         self.trading = TradingService(
@@ -392,6 +393,8 @@ class Services:
                     self._seed_defaults()
                     self.charts.start()
 
+                from .angelone_engine import AngelOneInstruments
+                self._angelone_ins = AngelOneInstruments(self.cfg, self.catalog)
                 if self.mode == "live":
                     gw = AngelOneGateway(sess, self.catalog, self.hub)
                 else:
@@ -560,11 +563,15 @@ class Services:
                     log.exception("journal sync before mode switch")
                 if mode == "live":
                     acct = self.vault.get(self.account["id"]) if self.account else {}
+                    broker = (self.account or {}).get("broker", "kotak")
+                    if broker != "angelone":
+                        raise RuntimeError("Live Algo trading is configured for Angel One only. Connect your Angel One account first.")
                     problem = self.netip.problem_for(self.session.my_ip, acct.get("static_ip", ""), self.cfg.static_ip,
                                                      self.account["label"] if self.account else "")
                     if problem:
                         raise RuntimeError(problem)
-                    gateway = KotakGateway(self.session, self.catalog, self.hub)
+                    from .brokers.angelone import AngelOneGateway
+                    gateway = AngelOneGateway(self.session, self.catalog, self.hub)
                 else:
                     gateway = SimBroker(self.hub, self.catalog, self.cfg.manual.paper_capital, self.cfg.data_dir)
             old = self.mode
@@ -671,9 +678,22 @@ class Services:
             ecfg.strategy = dataclasses.replace(cfg.strategy, strike_window=min(cfg.strategy.strike_window, 3))
             return Engine(ecfg, SyntheticInstruments(ecfg, day),
                           ReplayFeed(build_day(day, cfg.demo_scenario, underlying=cfg.inst.underlying)), PaperOrders())
-        from .brokers.kotak import KotakOrders
-        orders = PaperOrders() if self.mode == "paper" else KotakOrders(self.session, cfg)
-        eng = Engine(cfg, self._kotak_ins, HubEngineFeed(self.hub), orders)
+        broker = (self.account or {}).get("broker", "kotak")
+        if broker == "angelone":
+            from .angelone_engine import AngelOneInstruments, AngelOneOrders
+            if self._angelone_ins is None:
+                self._angelone_ins = AngelOneInstruments(cfg, self.catalog)
+            orders = PaperOrders() if self.mode == "paper" else AngelOneOrders(self.session, self.catalog)
+            instruments = self._angelone_ins
+        else:
+            if self.mode == "live":
+                raise RuntimeError("Live Algo trading is configured for Angel One only. Connect your Angel One account first.")
+            from .brokers.kotak import KotakOrders
+            orders = PaperOrders() if self.mode == "paper" else KotakOrders(self.session, cfg)
+            instruments = self._kotak_ins
+        if instruments is None:
+            raise RuntimeError("Connect your broker account before starting the Algo Engine.")
+        eng = Engine(cfg, instruments, HubEngineFeed(self.hub), orders)
         eng.notify = self.alerts.notify
         return eng
 
