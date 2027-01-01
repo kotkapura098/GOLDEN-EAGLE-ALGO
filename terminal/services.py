@@ -3,8 +3,8 @@ Services: builds and owns everything one terminal instance needs - hub, catalog,
 trading service and the algo controller - according to the mode (sample / paper / live).
 
   sample  no login. Invented prices, simulated orders. For trying the UI.
-  paper   Kotak login. REAL prices, simulated orders.
-  live    Kotak login. REAL prices, REAL orders.
+  paper   selected broker login. REAL prices, simulated orders.
+  live    selected broker login. REAL prices, REAL orders.
 """
 from __future__ import annotations
 
@@ -89,6 +89,7 @@ class Services:
         self._connected = False
         self._connect_lock = threading.Lock()
         self._kotak_ins = None
+        self._angelone_ins = None
         self.alerts = Alerts(env.get("TELEGRAM_BOT_TOKEN", ""), env.get("TELEGRAM_CHAT_ID", ""), self.mode, cfg.alerts)
         m = cfg.manual
         self.trading = TradingService(
@@ -353,7 +354,7 @@ class Services:
             n, last = self._fails.get(aid, (0, 0.0))
             if n >= 3 and time.time() - last < 90:
                 raise RuntimeError(f"Three login attempts in a row failed for '{acct['label']}'. Wait a minute and check the details first: "
-                                   f"Kotak can lock the MPIN after repeated wrong attempts.")
+                                   f"Your broker may lock the login after repeated wrong attempts.")
             creds = self.vault.creds(aid)
             broker = acct.get("broker", "kotak")
 
@@ -380,6 +381,8 @@ class Services:
                         seg, tok = c["key"].split("|", 1)
                         cat.register(Instrument(c["key"], seg, tok, c["label"], c["label"], "INDEX", tick=0.05))
                     self.catalog.set(cat)
+                    from .angelone_engine import AngelOneInstruments
+                    self._angelone_ins = AngelOneInstruments(self.cfg, cat)
                     cat.warm_background()
 
                     feed = AngelOneFeed(self.get_valid_angel_session, self.cfg, catalog=cat)
@@ -419,7 +422,7 @@ class Services:
                 self._fails[aid] = (n + 1, time.time())
                 msg = scrub(str(e), creds)
                 if n + 1 >= 2 and "TOTP" not in msg[:12]:
-                    msg += " (Kotak can lock the MPIN after repeated wrong attempts: check the details before trying again.)"
+                    msg += " (The broker may lock the login after repeated wrong attempts: check the details before trying again.)"
                 raise RuntimeError(msg) from None
             self._fails.pop(aid, None)
             seen = sess.my_ip
@@ -479,7 +482,7 @@ class Services:
             busy = "Stop your running strategies and the Algo first."
             why = {"paper": busy, "live": busy}
         elif self.mode == "live" and self.connected and self._open_exposure():
-            why["paper"] = "You still have open real positions or orders at Kotak. Close them first, otherwise they would be hidden from this screen."
+            why["paper"] = "You still have open real positions or orders at your broker. Close them first, otherwise they would be hidden from this screen."
         allow_live = (self.env.get("ALLOW_LIVE") or os.environ.get("ALLOW_LIVE") or "yes").strip().lower()
         if allow_live not in ("yes", "true", "1"):
             why.setdefault("live", "Real trading is locked. Add ALLOW_LIVE=yes to your .env file and restart once to unlock it.")
@@ -525,7 +528,7 @@ class Services:
         self.alerts.mode = mode
         self.journal.mode = mode
         self._start_ip_monitor()
-        log.warning("left the sample world: now in %s mode, waiting for the Kotak login", mode)
+        log.warning("left the sample world: now in %s mode, waiting for the broker login", mode)
         self.alerts.notify("info", f"Trading mode is now {'REAL: orders go to your Kotak account' if mode == 'live' else 'PAPER: simulated orders'} (waiting for the Kotak login).")
 
     def _open_exposure(self) -> bool:
@@ -560,11 +563,16 @@ class Services:
                     log.exception("journal sync before mode switch")
                 if mode == "live":
                     acct = self.vault.get(self.account["id"]) if self.account else {}
+                    broker = (self.account or {}).get("broker", "kotak")
                     problem = self.netip.problem_for(self.session.my_ip, acct.get("static_ip", ""), self.cfg.static_ip,
                                                      self.account["label"] if self.account else "")
                     if problem:
                         raise RuntimeError(problem)
-                    gateway = KotakGateway(self.session, self.catalog, self.hub)
+                    if broker == "angelone":
+                        from .brokers.angelone import AngelOneGateway
+                        gateway = AngelOneGateway(self.session, self.catalog, self.hub)
+                    else:
+                        gateway = KotakGateway(self.session, self.catalog, self.hub)
                 else:
                     gateway = SimBroker(self.hub, self.catalog, self.cfg.manual.paper_capital, self.cfg.data_dir)
             old = self.mode
@@ -572,14 +580,14 @@ class Services:
             self.alerts.mode = mode
             self.journal.mode = mode
             if self.connected:
-                self.gateway = gateway
+                self.gateways[self.account["id"]] = gateway
                 self.journal.ns = self.vault.journal_namespace(self.account["id"], mode)
             log.warning("trading mode switched %s -> %s", old, mode)
             self.alerts.notify("info", f"Trading mode is now {'REAL: orders go to your Kotak account' if mode == 'live' else 'PAPER: simulated orders'}.")
             return self.mode_info()
 
     def disconnect(self, account_id: str | None = None) -> None:
-        """Log out of Kotak so account(s) can be disconnected. Refused while anything is trading."""
+        """Log out of the broker account(s) so they can be disconnected. Refused while anything is trading."""
         if self.mode == "sample":
             raise RuntimeError("Sample mode has no broker account.")
         with self._connect_lock:
@@ -605,7 +613,7 @@ class Services:
                         sess.logout()
                     except Exception:
                         log.exception("logout %s", lbl)
-                log.info("disconnected from Kotak ('%s')", lbl)
+                log.info("disconnected from broker ('%s')", lbl)
 
             if not self.accounts:
                 try:
@@ -671,9 +679,20 @@ class Services:
             ecfg.strategy = dataclasses.replace(cfg.strategy, strike_window=min(cfg.strategy.strike_window, 3))
             return Engine(ecfg, SyntheticInstruments(ecfg, day),
                           ReplayFeed(build_day(day, cfg.demo_scenario, underlying=cfg.inst.underlying)), PaperOrders())
-        from .brokers.kotak import KotakOrders
-        orders = PaperOrders() if self.mode == "paper" else KotakOrders(self.session, cfg)
-        eng = Engine(cfg, self._kotak_ins, HubEngineFeed(self.hub), orders)
+        broker = (self.account or {}).get("broker", "kotak")
+        if broker == "angelone":
+            from .angelone_engine import AngelOneInstruments, AngelOneOrders
+            if self._angelone_ins is None:
+                self._angelone_ins = AngelOneInstruments(cfg, self.catalog)
+            orders = PaperOrders() if self.mode == "paper" else AngelOneOrders(self.session, self.catalog)
+            instruments = self._angelone_ins
+        else:
+            from .brokers.kotak import KotakOrders
+            orders = PaperOrders() if self.mode == "paper" else KotakOrders(self.session, cfg)
+            instruments = self._kotak_ins
+        if instruments is None:
+            raise RuntimeError("Connect your broker account before starting the Algo Engine.")
+        eng = Engine(cfg, instruments, HubEngineFeed(self.hub), orders)
         eng.notify = self.alerts.notify
         return eng
 
