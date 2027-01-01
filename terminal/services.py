@@ -394,7 +394,7 @@ class Services:
                     self.charts.start()
 
                 from .angelone_engine import AngelOneInstruments
-                self._angelone_ins = AngelOneInstruments(self.cfg, self.catalog)
+                self._angelone_ins = AngelOneInstruments(self.cfg, cat)
                 if self.mode == "live":
                     gw = AngelOneGateway(sess, self.catalog, self.hub)
                 else:
@@ -564,14 +564,15 @@ class Services:
                 if mode == "live":
                     acct = self.vault.get(self.account["id"]) if self.account else {}
                     broker = (self.account or {}).get("broker", "kotak")
-                    if broker != "angelone":
-                        raise RuntimeError("Live Algo trading is configured for Angel One only. Connect your Angel One account first.")
                     problem = self.netip.problem_for(self.session.my_ip, acct.get("static_ip", ""), self.cfg.static_ip,
                                                      self.account["label"] if self.account else "")
                     if problem:
                         raise RuntimeError(problem)
-                    from .brokers.angelone import AngelOneGateway
-                    gateway = AngelOneGateway(self.session, self.catalog, self.hub)
+                    if broker == "angelone":
+                        from .brokers.angelone import AngelOneGateway
+                        gateway = AngelOneGateway(self.session, self.catalog, self.hub)
+                    else:
+                        gateway = KotakGateway(self.session, self.catalog, self.hub)
                 else:
                     gateway = SimBroker(self.hub, self.catalog, self.cfg.manual.paper_capital, self.cfg.data_dir)
             old = self.mode
@@ -686,8 +687,6 @@ class Services:
             orders = PaperOrders() if self.mode == "paper" else AngelOneOrders(self.session, self.catalog)
             instruments = self._angelone_ins
         else:
-            if self.mode == "live":
-                raise RuntimeError("Live Algo trading is configured for Angel One only. Connect your Angel One account first.")
             from .brokers.kotak import KotakOrders
             orders = PaperOrders() if self.mode == "paper" else KotakOrders(self.session, cfg)
             instruments = self._kotak_ins
