@@ -381,6 +381,8 @@ class Services:
                         seg, tok = c["key"].split("|", 1)
                         cat.register(Instrument(c["key"], seg, tok, c["label"], c["label"], "INDEX", tick=0.05))
                     self.catalog.set(cat)
+                    from .angelone_engine import AngelOneInstruments
+                    self._angelone_ins = AngelOneInstruments(self.cfg, cat)
                     cat.warm_background()
 
                     feed = AngelOneFeed(self.get_valid_angel_session, self.cfg, catalog=cat)
@@ -393,8 +395,6 @@ class Services:
                     self._seed_defaults()
                     self.charts.start()
 
-                from .angelone_engine import AngelOneInstruments
-                self._angelone_ins = AngelOneInstruments(self.cfg, cat)
                 if self.mode == "live":
                     gw = AngelOneGateway(sess, self.catalog, self.hub)
                 else:
