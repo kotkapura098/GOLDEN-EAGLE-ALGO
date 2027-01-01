@@ -337,12 +337,12 @@ def test_angelone_catalog_indexing(tmp_path):
     sample_data = [
         {
             "token": "35352", "symbol": "NIFTY28NOV2424000CE", "name": "NIFTY",
-            "expiry": "28NOV2026", "strike": "2400000.000000", "lotsize": "65",
+            "expiry": "28JAN2027", "strike": "2400000.000000", "lotsize": "65",
             "instrumenttype": "OPTIDX", "exch_seg": "NFO", "tick_size": "5.0"
         },
         {
             "token": "35353", "symbol": "NIFTY28NOV2424000PE", "name": "NIFTY",
-            "expiry": "28NOV2026", "strike": "2400000.000000", "lotsize": "65",
+            "expiry": "28JAN2027", "strike": "2400000.000000", "lotsize": "65",
             "instrumenttype": "OPTIDX", "exch_seg": "NFO", "tick_size": "5.0"
         },
         {
@@ -382,13 +382,13 @@ def test_angelone_chain_provider_and_feed(tmp_path):
     cat = AngelOneCatalog(data_dir=tmp_path)
     sample_data = [
         {
-            "token": "35352", "symbol": "NIFTY28NOV2624000CE", "name": "NIFTY",
-            "expiry": "28NOV2026", "strike": "2400000.000000", "lotsize": "65",
+            "token": "35352", "symbol": "NIFTY28JAN2724000CE", "name": "NIFTY",
+            "expiry": "28JAN2027", "strike": "2400000.000000", "lotsize": "65",
             "instrumenttype": "OPTIDX", "exch_seg": "NFO", "tick_size": "5.0"
         },
         {
-            "token": "35353", "symbol": "NIFTY28NOV2624000PE", "name": "NIFTY",
-            "expiry": "28NOV2026", "strike": "2400000.000000", "lotsize": "65",
+            "token": "35353", "symbol": "NIFTY28JAN2724000PE", "name": "NIFTY",
+            "expiry": "28JAN2027", "strike": "2400000.000000", "lotsize": "65",
             "instrumenttype": "OPTIDX", "exch_seg": "NFO", "tick_size": "5.0"
         }
     ]
@@ -482,11 +482,11 @@ def test_angelone_engine_instruments_and_orders(tmp_path):
 
     cat = __import__("terminal.brokers.angelone", fromlist=["AngelOneCatalog"]).AngelOneCatalog(tmp_path)
     cat._index_master([
-        {"token": "35352", "symbol": "NIFTY28NOV2624000CE", "name": "NIFTY",
-         "expiry": "28NOV2026", "strike": "2400000", "lotsize": "65",
+        {"token": "35352", "symbol": "NIFTY28JAN2724000CE", "name": "NIFTY",
+         "expiry": "28JAN2027", "strike": "2400000", "lotsize": "65",
          "instrumenttype": "OPTIDX", "exch_seg": "NFO", "tick_size": "5"},
-        {"token": "35353", "symbol": "NIFTY28NOV2624000PE", "name": "NIFTY",
-         "expiry": "28NOV2026", "strike": "2400000", "lotsize": "65",
+        {"token": "35353", "symbol": "NIFTY28JAN2724000PE", "name": "NIFTY",
+         "expiry": "28JAN2027", "strike": "2400000", "lotsize": "65",
          "instrumenttype": "OPTIDX", "exch_seg": "NFO", "tick_size": "5"},
     ])
     cfg = SimpleNamespace(instruments={"NIFTY": SimpleNamespace(
@@ -506,17 +506,17 @@ def test_angelone_engine_instruments_and_orders(tmp_path):
         "averageprice": "125.50"
     }]}
     client.position.return_value = {"status": True, "data": [{
-        "tradingsymbol": "NIFTY28NOV2624000CE", "netqty": "-65"
+        "tradingsymbol": "NIFTY28JAN2724000CE", "netqty": "-65"
     }]}
     session = SimpleNamespace(client=client, logged_in=True)
     orders = AngelOneOrders(session, cat)
-    contract = Contract("NIFTY28NOV2624000CE", "35352", "nse_fo", 24000, "CE",
-                        __import__("datetime").date(2026, 11, 28), 65)
+    contract = Contract("NIFTY28JAN2724000CE", "35352", "nse_fo", 24000, "CE",
+                        __import__("datetime").date(2027, 1, 28), 65)
     oid = orders.place(OrderRequest(contract, "S", 65, "L", 125.5, tag="orb-entry"))
     assert oid == "A123"
     status = orders.status(oid)
     assert (status.state, status.filled_qty, status.avg_price) == ("COMPLETE", 65, 125.5)
-    assert orders.positions() == {"NIFTY28NOV2624000CE": -65}
+    assert orders.positions() == {"NIFTY28JAN2724000CE": -65}
     client.placeOrderFullResponse.assert_called_once()
 
 
